@@ -1,0 +1,10 @@
+{
+  "name": "Pizarrón Soporte",
+  "short_name": "Soporte",
+  "start_url": "/tablero",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "orientation": "portrait"
+}
+

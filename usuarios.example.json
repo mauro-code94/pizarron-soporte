@@ -1,0 +1,6 @@
+{
+  "admin": {
+    "nombre": "Administrador",
+    "pass": "GENERAR_CON_SCRYPT_AL_INICIAR"
+  }
+}
