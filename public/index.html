@@ -1835,7 +1835,7 @@
   // Sonido especial cuando llega un ticket nuevo de un puesto importante
   conectarWS = function () {
     const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
-    const aviso = document.querySelector('div[style*="Sin conexión"]');
+    const aviso = (typeof avisoRed !== 'undefined') ? avisoRed : null;
     ws.onopen = () => { if (aviso) aviso.style.display = 'none'; };
     ws.onclose = () => { if (aviso) aviso.style.display = 'block'; setTimeout(conectarWS, 2000); };
     ws.onmessage = e => {
@@ -1950,7 +1950,7 @@
     `, async () => {
       const motivo = document.getElementById('m-elim-motivo').value || 'Sin especificar';
       const nota = `[ELIMINADO por ${quien}] ${motivo}`;
-      await act(id, 'ACTUADO', { nota, co_tecnicos: [] });
+      await act(id, 'PODADO', { nota, co_tecnicos: [] });
     });
   }
 
@@ -1978,6 +1978,8 @@
 </script>
 </body>
 </html>
+
+
 
 
 

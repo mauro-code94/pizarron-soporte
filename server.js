@@ -64,7 +64,7 @@ function verificarClave(pass, almacenado) {
 function asegurarUsuarioInicial() {
   const usuarios = leerUsuarios();
   if (Object.keys(usuarios).length === 0) {
-    const claveIni = String(process.env.PIZARRON_CLAVE || 'admin1234');
+    const claveIni = String(process.env.PIZARRON_CLAVE || require('crypto').randomBytes(6).toString('hex'));
     const salt = crypto.randomBytes(16).toString('hex');
     const pass = `${salt}:${crypto.scryptSync(claveIni, salt, 64).toString('hex')}`;
     const inicial = { admin: { nombre: 'Administrador', rol: 'admin', pass } };
@@ -622,7 +622,7 @@ app.post('/api/tickets', ticketLimiter, qrLimiter, (req, res) => {
           return res.status(400).json({ error: 'En "Otros", describí brevemente el problema (mínimo 5 caracteres).' });
         }
       }
-      if (PALABRAS_BLOQUEADAS.some(p => mLow.includes(p))) {
+      if (PALABRAS_BLOQUEADAS.some(p => new RegExp('(?:^|[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ])' + p + '(?:$|[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ])', 'i').test(mLow))) {
         return res.status(400).json({ error: 'Por favor describí el problema técnico de forma respetuosa.' });
       }
     }
@@ -1030,6 +1030,8 @@ app.get(['/', '/tablero', '/qr/:aula', '/puesto/:nombre'], (req, res) => {
 server.listen(8080, '0.0.0.0', () => {
   console.log('Pizarrón Soporte corriendo en http://0.0.0.0:8080');
 });
+
+
 
 
 
