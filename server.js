@@ -78,6 +78,8 @@ function leerConfig() {
   const def = {
     titulo_app: 'SOPORTE TÉCNICO',
     drive_url: '',
+    whatsapp: '',
+    puestos_importantes: [],
     host_qr: '',
     columnas_activas: ['CON FECHA', 'SIN FECHA', 'HOY'],
     nombres_columnas: { 'CON FECHA': '📅 CON FECHA', 'SIN FECHA': '📌 SIN FECHA', 'HOY': '🔴 HOY' },
@@ -234,7 +236,12 @@ for (const [col, def] of colsRequeridas) {
 }
 
 // ---------- Bitácora Automática en Drive (2 hojas) ----------
-async function actualizarBitacoraDrive() {
+// En cola: dos escrituras a la vez pisaban el mismo archivo temporal
+let colaBitacora = Promise.resolve();
+function actualizarBitacoraDrive() {
+  return (colaBitacora = colaBitacora.then(generarBitacora));
+}
+async function generarBitacora() {
   try {
     const bdir = path.join(__dirname, 'backups');
     if (!fs.existsSync(bdir)) fs.mkdirSync(bdir, { recursive: true });
@@ -307,7 +314,7 @@ async function actualizarBitacoraDrive() {
         solicita: r.solicitante || r.origen || 'Web',
         ubicacion: r.ubicacion,
         motivo: motivoFinal,
-        solucion: historial || (r.estado === 'ACTUADO' ? 'Resuelto' : 'En curso'),
+        solucion: (historial || (r.estado === 'ACTUADO' ? 'Resuelto' : 'En curso')) + (r.comentario_docente ? `\nUsuario: ${r.comentario_docente}` : ''),
         tecnico: r.tecnico || '-',
         estado: estadoTxt,
         min_reac: r.min_reaccion ?? '',
@@ -502,7 +509,9 @@ app.get('/api/public-config', (req, res) => {
     titulo_app: c.titulo_app,
     columnas_activas: c.columnas_activas,
     nombres_columnas: c.nombres_columnas,
-    puestos: c.puestos || []
+    puestos: c.puestos || [],
+    puestos_importantes: c.puestos_importantes || [],
+    whatsapp: c.whatsapp || ''
   });
 });
 
@@ -532,7 +541,11 @@ app.post('/api/config', requerirRol('admin'), (req, res) => {
     ? req.body.puestos.map(p => String(p).trim().slice(0, 40)).filter(Boolean)
     : (actual.puestos || []);
 
-  const nuevo = { titulo_app, drive_url, host_qr, columnas_activas, nombres_columnas, puestos };
+  const puestos_importantes = Array.isArray(req.body?.puestos_importantes)
+    ? req.body.puestos_importantes.map(p => String(p).trim().toLowerCase().slice(0, 40)).filter(Boolean)
+    : (actual.puestos_importantes || []);
+
+  const nuevo = { titulo_app, drive_url, host_qr, columnas_activas, nombres_columnas, puestos, puestos_importantes, whatsapp: actual.whatsapp || '' };
   guardarConfig(nuevo);
   res.json({ ok: true, config: nuevo });
 });
@@ -625,6 +638,14 @@ app.post('/api/tickets', ticketLimiter, qrLimiter, (req, res) => {
       if (PALABRAS_BLOQUEADAS.some(p => new RegExp('(?:^|[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ])' + p + '(?:$|[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ])', 'i').test(mLow))) {
         return res.status(400).json({ error: 'Por favor describí el problema técnico de forma respetuosa.' });
       }
+    }
+
+    // Bloqueo de 1 hora para problemas ya resueltos en esa ubicación
+    const resueltos = db.prepare("SELECT problemas FROM tickets WHERE LOWER(ubicacion) = LOWER(?) AND estado = 'ACTUADO' AND t2_cierre >= ?")
+      .all(ubicacion, new Date(Date.now() - 3600000).toISOString());
+    const pausados = new Set(resueltos.flatMap(r => Object.keys(parseProblemas(r.problemas))));
+    if (listaMotivos.some(m => pausados.has(m))) {
+      return res.status(429).json({ error: 'Ese problema se resolvió en esta ubicación hace menos de 1 hora. Si continúa, avisá a Soporte.' });
     }
 
     const ahoraMs = Date.now();
@@ -757,8 +778,8 @@ app.post('/api/tickets/:id/accion', requerirRol('admin', 'tecnico'), (req, res) 
     listaTec.add(actor);
     coTecnicos.forEach(t => listaTec.add(t));
     const tecFinal = Array.from(listaTec).join(', ');
-    db.prepare(`UPDATE tickets SET estado='ACTUADO', tecnico=?, ultimo_editor=?, etapas=?, t2_cierre=?, min_total=? WHERE id=?`)
-      .run(tecFinal, actor, etapas, iso, minsDesde(tk.t0_creacion), id);
+    db.prepare(`UPDATE tickets SET estado='ACTUADO', tecnico=?, ultimo_editor=?, etapas=?, nota_cierre=?, t2_cierre=?, min_total=? WHERE id=?`)
+      .run(tecFinal, actor, etapas, nota, iso, minsDesde(tk.t0_creacion), id);
   } else if (accion === 'ETAPA') {
     if (!nota) return res.status(400).json({ error: 'Detalle obligatorio' });
     const etapas = (tk.etapas ? tk.etapas + '\n' : '') + `${stamp} (${actor}): ${nota}`;
@@ -769,8 +790,9 @@ app.post('/api/tickets/:id/accion', requerirRol('admin', 'tecnico'), (req, res) 
     db.prepare(`UPDATE tickets SET columna=?, fecha_prog=?, ultimo_editor=? WHERE id=?`)
       .run(destino, destino === 'CON FECHA' ? fecha_prog : '', actor, id);
   } else if (accion === 'PODADO') {
-    db.prepare(`UPDATE tickets SET estado='PODADO', ultimo_editor=?, t2_cierre=? WHERE id=?`)
-      .run(actor, iso, id);
+    const etapas = (tk.etapas ? tk.etapas + '\n' : '') + `${stamp} (${actor}): ELIMINADO - ${nota || 'Sin especificar'}`;
+    db.prepare(`UPDATE tickets SET estado='PODADO', ultimo_editor=?, etapas=?, t2_cierre=? WHERE id=?`)
+      .run(actor, etapas, iso, id);
   } else {
     return res.status(400).json({ error: 'Acción desconocida' });
   }
@@ -803,15 +825,18 @@ app.get('/api/parte-diario', requerirSesion, (req, res) => {
 });
 
 // Estado público de un ticket (sin datos sensibles) para seguimiento en vivo del docente
-app.post('/api/ticket-comentario/:id', (req, res) => {
+const comentarioLimiter = rateLimit({ windowMs: 5 * 60 * 1000, max: 10, message: { error: 'Demasiados comentarios seguidos.' } });
+app.post('/api/ticket-comentario/:id', comentarioLimiter, (req, res) => {
   const id = Number(req.params.id);
   const texto = String(req.body?.comentario || '').trim().slice(0, 400);
   if (!id || texto.length < 3) {
     return res.status(400).json({ error: 'Escribí al menos 3 caracteres para enviar tu comentario.' });
   }
-  const t = db.prepare('SELECT id FROM tickets WHERE id = ?').get(id);
+  const t = db.prepare('SELECT estado, comentario_docente FROM tickets WHERE id = ?').get(id);
   if (!t) return res.status(404).json({ error: 'Ticket no encontrado.' });
+  if (t.estado !== 'ACTUADO' || t.comentario_docente) return res.status(409).json({ error: 'Este ticket no admite comentarios.' });
   db.prepare('UPDATE tickets SET comentario_docente = ? WHERE id = ?').run(texto, id);
+  actualizarBitacoraDrive();
   res.json({ ok: true, id, comentario: texto });
 });
 
@@ -833,7 +858,7 @@ app.get('/api/aula-estado/:ubicacion', (req, res) => {
   const recientes = db.prepare(`
     SELECT id, problemas, motivo, t2_cierre
     FROM tickets
-    WHERE ubicacion = ? AND estado IN ('ACTUADO', 'PODADO') AND t2_cierre >= ?
+    WHERE ubicacion = ? AND estado = 'ACTUADO' AND t2_cierre >= ?
     ORDER BY id DESC
   `).all(ubic, hace1h);
 
@@ -900,9 +925,9 @@ app.get('/api/bitacora', (req, res) => {
       solicitante: r.solicitante || r.origen || 'Web',
       ubicacion: r.ubicacion,
       motivo: formatProblemasTexto(probs) || r.motivo,
-      etapas: r.etapas || '',
+      etapas: [r.etapas, r.comentario_docente && `Usuario: ${r.comentario_docente}`].filter(Boolean).join('\n'),
       tecnico: r.tecnico || '',
-      estado: r.estado === 'ACTUADO' ? 'Realizado' : (r.estado === 'EN_PROCESO' ? 'En camino' : r.estado),
+      estado: r.estado === 'ACTUADO' ? 'Realizado' : (r.estado === 'EN_PROCESO' ? 'En camino' : (r.estado === 'PODADO' ? 'Eliminado' : r.estado)),
       min_reaccion: r.min_reaccion ?? '',
       min_total: r.min_total ?? ''
     };

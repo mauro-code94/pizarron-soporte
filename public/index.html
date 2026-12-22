@@ -763,7 +763,8 @@
         'SIN FECHA': document.getElementById('nom-col-sinfecha').value.trim(),
         'HOY': document.getElementById('nom-col-hoy').value.trim()
       },
-      puestos: configServer.puestos || []
+      puestos: configServer.puestos || [],
+      puestos_importantes: configServer.puestos_importantes || []
     };
     const r = await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     if (!r.ok) { alert((await r.json()).error || 'Error'); return; }
@@ -919,9 +920,13 @@
   }
   async function cerrarSesion() { await fetch('/api/logout', { method: 'POST' }); location.reload(); }
 
+  let avisarConfig;
+  const configLista = new Promise(r => avisarConfig = r);
+
   (async function init() {
     const pubCfg = await fetch('/api/public-config').then(r => r.ok ? r.json() : null).catch(() => null);
     if (pubCfg) aplicarConfiguracionAlTablero(pubCfg);
+    avisarConfig();
 
     if (esTablero) {
       const r = await fetch('/api/me');
@@ -1208,15 +1213,7 @@
 
     if (!r || !r.ok) {
       const err = r ? await r.json().catch(() => ({})) : {};
-      if (r && r.status === 429 && err.cooldown_seg) {
-        const hasta = Date.now() + err.cooldown_seg * 1000;
-        const resTxt = `${ubicacion} — Reporte ya registrado`;
-        localStorage.setItem('pz_cooldown_hasta', String(hasta));
-        localStorage.setItem('pz_cooldown_resumen', resTxt);
-        mostrarCooldown(hasta, resTxt, typeof tkId !== 'undefined' ? tkId : '');
-      } else {
-        mostrarErrorForm(err.error || 'Error al enviar. Intentá de nuevo.');
-      }
+      mostrarErrorForm(err.error || 'Error al enviar. Intentá de nuevo.');
       return;
     }
 
@@ -1338,7 +1335,7 @@
       );
       tbl.innerHTML = `<tr style="border-bottom:2px solid var(--border-col); text-align:left; color:var(--text-muted);">
         <th style="padding:8px;">#</th><th style="padding:8px;">Fecha</th><th style="padding:8px;">Inicio</th>
-        <th style="padding:8px;">Aula</th><th style="padding:8px;">Motivo / Problemas</th><th style="padding:8px;">Técnico(s)</th>
+        <th style="padding:8px;">Aula</th><th style="padding:8px;">Motivo / Problemas</th><th style="padding:8px;">Solución / Comentarios</th><th style="padding:8px;">Técnico(s)</th>
         <th style="padding:8px;">Estado</th><th style="padding:8px;">Reacc.</th><th style="padding:8px;">Total</th>
       </tr>` + filas.map(x => `<tr style="border-bottom:1px solid var(--border-col);">
         <td style="padding:8px;"><strong>#${x.id}</strong></td>
@@ -1346,6 +1343,7 @@
         <td style="padding:8px; white-space:nowrap;">${esc(x.inicio)}</td>
         <td style="padding:8px; font-weight:700;">${esc(x.ubicacion)}</td>
         <td style="padding:8px;">${esc(x.motivo)}</td>
+        <td style="padding:8px; white-space:pre-wrap;">${esc(x.etapas)}</td>
         <td style="padding:8px;">${esc(x.tecnico)}</td>
         <td style="padding:8px;">${esc(x.estado)}</td>
         <td style="padding:8px;">${x.min_reaccion !== '' ? x.min_reaccion + 'm' : ''}</td>
@@ -1509,13 +1507,13 @@
           banner.style.borderColor = '#34d399';
           if (badgeEl) badgeEl.style.setProperty('color', '#065f46', 'important');
           if (iconoEl) iconoEl.textContent = '✅';
-          if (tituloEl) tituloEl.textContent = '¡Problema resuelto!';
+          if (tituloEl) tituloEl.textContent = st.estado === 'PODADO' ? 'Solicitud cerrada' : '¡Problema resuelto!';
           if (subEl) subEl.textContent = st.tecnico ? `Atendido por: ${st.tecnico}` : 'Tu solicitud ya fue cerrada por Soporte Técnico.';
           const notaHtml = st.nota_cierre
             ? `<div style="margin:10px 0; padding:10px; background:rgba(0,0,0,0.28); border-radius:8px; text-align:left; font-size:0.9rem;">📝 <strong>Observación:</strong> ${esc(st.nota_cierre)}</div>`
             : '';
                     const tieneComentario = Boolean(st.comentario_docente);
-          const cajaComentario = tieneComentario
+          const cajaComentario = st.estado === 'PODADO' ? '' : tieneComentario
             ? `<div style="margin:10px 0; font-size:0.85rem; color:#a7f3d0;">✓ Gracias, ya enviaste tu comentario sobre este ticket.</div>`
             : `<div style="margin:12px 0; text-align:left;">
                 <label style="display:block; font-size:0.85rem; margin-bottom:5px; opacity:0.95;">¿Cómo fue la atención? Dejá un comentario o sugerencia (opcional):</label>
@@ -1529,12 +1527,12 @@
           const linkWA = `https://wa.me/${(configServer.whatsapp || "").replace(/\D/g, "")}?text=` + encodeURIComponent(`Hola Soporte, tengo una consulta sobre el Ticket #${st.id} (${st.ubicacion}).`);
           timerEl.innerHTML = `
             ${notaHtml}
-            <div style="margin-top:4px; font-size:0.88rem; opacity:0.92;">En esta aula ya se resolvieron: <strong>${esc(st.problemas_txt)}</strong> (cerrado a las ${hora}).</div>
+            <div style="margin-top:4px; font-size:0.88rem; opacity:0.92;" ${st.estado === 'PODADO' ? 'hidden' : ''}>En esta aula ya se resolvieron: <strong>${esc(st.problemas_txt)}</strong> (cerrado a las ${hora}).</div>
             ${cajaComentario}
             <div style="margin-top:12px; padding-top:10px; border-top:1px solid rgba(255,255,255,0.18);">
               <button class="b-ok" style="background:rgba(255,255,255,0.14); border:1px solid rgba(255,255,255,0.3); font-size:0.85rem; padding:7px 14px;" onclick="localStorage.removeItem('pz_cooldown_ticket'); localStorage.removeItem('pz_cooldown_hasta'); localStorage.removeItem('pz_cooldown_resumen'); document.getElementById('banner-ok').style.display='none'; document.getElementById('form-campos').style.display='block'; actualizarBloqueoAula();">Reportar un problema distinto</button>
             </div>
-            <div style="margin-top:14px; font-size:0.74rem; opacity:0.6;">
+            <div style="margin-top:14px; font-size:0.74rem; opacity:0.6;" ${configServer.whatsapp ? '' : 'hidden'}>
               ¿El sistema no te deja enviar un reporte y el problema persiste?
               <a href="${linkWA}" target="_blank" style="color:#a7f3d0; text-decoration:underline;">Avisar por WhatsApp</a>
             </div>
@@ -1698,14 +1696,11 @@
 <script id="js-prioridad-puestos">
   // Guarda los nombres marcados como importantes en localStorage (sin romper config.puestos en strings)
   function getPuestosImportantes() {
-    try {
-      const arr = JSON.parse(localStorage.getItem('pz_puestos_importantes') || '[]');
-      return Array.isArray(arr) ? arr.map(x => String(x).trim().toLowerCase()) : [];
-    } catch { return []; }
+    return (configServer.puestos_importantes || []).map(x => String(x).trim().toLowerCase());
   }
 
   function setPuestosImportantes(lista) {
-    localStorage.setItem('pz_puestos_importantes', JSON.stringify(lista));
+    configServer.puestos_importantes = lista;
   }
 
   function esPuestoImportante(nombre) {
@@ -1802,20 +1797,21 @@
     let imp = getPuestosImportantes().filter(x => x !== clave);
     if (val) imp.push(clave);
     setPuestosImportantes(imp);
+    ticketsCache = ordenarTickets(ticketsCache);
     renderPuestosCfg();
     render(ticketsCache);
+    guardarConfiguracion();
   }
 
   // Reordenar tarjetas: importantes siempre arriba en su columna
+  function ordenarTickets(lista) {
+    return lista.slice().sort((a, b) =>
+      (esTicketImportante(a) ? 0 : 1) - (esTicketImportante(b) ? 0 : 1) ||
+      (ORDEN_COL[a.columna] ?? 9) - (ORDEN_COL[b.columna] ?? 9));
+  }
   const renderAntesPrioridad = render;
   render = function (lista) {
-    const ordenada = lista.slice().sort((a, b) => {
-      const pa = esTicketImportante(a) ? 0 : 1;
-      const pb = esTicketImportante(b) ? 0 : 1;
-      if (pa !== pb) return pa - pb;
-      return (ORDEN_COL[a.columna] ?? 9) - (ORDEN_COL[b.columna] ?? 9);
-    });
-    renderAntesPrioridad(ordenada);
+    renderAntesPrioridad(lista);
 
     const imp = getPuestosImportantes();
     if (!imp.length) return;
@@ -1849,7 +1845,7 @@
       }
       idsConocidos = new Set(msg.data.map(t => t.id));
       const idSel = ticketsCache[indiceSeleccionado]?.id;
-      ticketsCache = msg.data.slice().sort((a, b) => (ORDEN_COL[a.columna] ?? 9) - (ORDEN_COL[b.columna] ?? 9));
+      ticketsCache = ordenarTickets(msg.data);
       const pos = ticketsCache.findIndex(t => t.id === idSel);
       indiceSeleccionado = pos >= 0 ? pos : Math.max(0, Math.min(indiceSeleccionado, ticketsCache.length - 1));
       render(ticketsCache);
@@ -1884,7 +1880,7 @@
 </style>
 
 <script id="js-puesto-prioritario-form">
-  window.addEventListener('DOMContentLoaded', () => {
+  configLista.then(() => {
     if (typeof esTablero !== 'undefined' && esTablero) return;
     if (typeof puestoFijo === 'undefined' || !puestoFijo) return;
     if (typeof esPuestoImportante !== 'function' || !esPuestoImportante(puestoFijo)) return;
@@ -1949,8 +1945,7 @@
       </select>
     `, async () => {
       const motivo = document.getElementById('m-elim-motivo').value || 'Sin especificar';
-      const nota = `[ELIMINADO por ${quien}] ${motivo}`;
-      await act(id, 'PODADO', { nota, co_tecnicos: [] });
+      await act(id, 'PODADO', { nota: motivo });
     });
   }
 
