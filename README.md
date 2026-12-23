@@ -93,4 +93,4 @@ Variables opcionales: `PORT` (puerto) y `PIZARRON_TZ` (zona horaria).
 
 ---
 
-Desarrollado por Mauro Adrian Duarte.
+Desarrollado por MAD.
